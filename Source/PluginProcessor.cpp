@@ -133,8 +133,8 @@ const std::vector<FactoryPreset>& LeviathanXAudioProcessor::getFactoryPresets() 
                 p.ampTreble = 0.60f;   p.ampPresence = 0.58f; p.ampDepth = 0.60f; p.ampMaster = 0.68f;
                 p.cabEnabled = true;   p.cabLowCutHz = 78.0f; p.cabHighCutHz = 8600.0f; p.cabMicBlend = 0.30f;
                 p.eqEnabled = true;    p.eqBands = {0.0f, 0.5f, -1.0f, 0.5f, 1.5f, 1.2f, 0.5f, 0.0f, -1.0f};
-                p.chorusEnabled = false; p.delayEnabled = false; p.reverbEnabled = true;
-                p.reverbDecay = 0.32f; p.reverbMix = 0.12f;
+                p.chorusEnabled = false; p.delayEnabled = false;
+                p.reverbEnabled = true; p.reverbDecay = 0.32f; p.reverbMix = 0.12f;
                 return p;
             }()
         },
@@ -143,13 +143,123 @@ const std::vector<FactoryPreset>& LeviathanXAudioProcessor::getFactoryPresets() 
             [] {
                 leviathan::dsp::ChainParameters p;
                 p.gateEnabled = true;  p.gateThreshDb = -44.0f;
-                p.pitchEnabled = true; p.pitchSemitones = -2.0f; p.pitchMix = 0.0f;
+                p.pitchEnabled = false;
                 p.odEnabled = true;    p.odDrive = 0.08f; p.odTone = 0.75f; p.odLevel = 0.80f;
                 p.ampChannel = 2;      p.ampGain = 0.80f; p.ampBass = 0.46f; p.ampMid = 0.38f;
                 p.ampTreble = 0.68f;   p.ampPresence = 0.66f; p.ampDepth = 0.64f; p.ampMaster = 0.65f;
                 p.cabEnabled = true;   p.cabLowCutHz = 88.0f; p.cabHighCutHz = 8000.0f; p.cabMicBlend = 0.16f;
                 p.eqEnabled = true;    p.eqBands = {1.5f, 0.0f, -3.0f, -1.5f, 0.5f, 2.2f, 1.5f, 0.0f, -2.0f};
                 p.chorusEnabled = false; p.delayEnabled = false; p.reverbEnabled = false;
+                return p;
+            }()
+        },
+        {
+            "Backbone Chainsaw",
+            [] {
+                leviathan::dsp::ChainParameters p;
+                p.gateEnabled = true;  p.gateThreshDb = -42.0f;
+                p.pitchEnabled = false;
+                p.odEnabled = true;    p.odDrive = 0.18f; p.odTone = 0.80f; p.odLevel = 0.85f;
+                p.ampChannel = 2;      p.ampGain = 0.84f; p.ampBass = 0.42f; p.ampMid = 0.44f;
+                p.ampTreble = 0.74f;   p.ampPresence = 0.76f; p.ampDepth = 0.50f; p.ampMaster = 0.66f;
+                p.cabEnabled = true;   p.cabLowCutHz = 95.0f; p.cabHighCutHz = 8600.0f; p.cabMicBlend = 0.10f;
+                p.eqEnabled = true;    p.eqBands = {0.0f, -1.0f, -2.5f, 0.0f, 1.5f, 3.0f, 2.2f, 0.5f, -2.5f};
+                p.chorusEnabled = false; p.delayEnabled = false; p.reverbEnabled = false;
+                return p;
+            }()
+        },
+        {
+            "L'Enfant Sauvage Wide",
+            [] {
+                leviathan::dsp::ChainParameters p;
+                p.gateEnabled = true;  p.gateThreshDb = -50.0f;
+                p.pitchEnabled = false;
+                p.odEnabled = true;    p.odDrive = 0.14f; p.odTone = 0.64f; p.odLevel = 0.72f;
+                p.ampChannel = 2;      p.ampGain = 0.70f; p.ampBass = 0.56f; p.ampMid = 0.52f;
+                p.ampTreble = 0.60f;   p.ampPresence = 0.56f; p.ampDepth = 0.64f; p.ampMaster = 0.68f;
+                p.cabEnabled = true;   p.cabLowCutHz = 76.0f; p.cabHighCutHz = 7900.0f; p.cabMicBlend = 0.34f;
+                p.eqEnabled = true;    p.eqBands = {1.0f, 0.5f, -1.5f, 0.0f, 0.8f, 1.2f, 0.8f, -0.5f, -1.5f};
+                p.chorusEnabled = false; p.delayEnabled = false;
+                p.reverbEnabled = true; p.reverbDecay = 0.34f; p.reverbMix = 0.14f;
+                return p;
+            }()
+        },
+        {
+            "Amazonia Tribal Fuzz",
+            [] {
+                leviathan::dsp::ChainParameters p;
+                p.gateEnabled = true;  p.gateThreshDb = -52.0f;
+                p.pitchEnabled = false;
+                p.odEnabled = true;    p.odDrive = 0.58f; p.odTone = 0.56f; p.odLevel = 0.78f;
+                p.ampChannel = 1;      p.ampGain = 0.82f; p.ampBass = 0.62f; p.ampMid = 0.68f;
+                p.ampTreble = 0.54f;   p.ampPresence = 0.50f; p.ampDepth = 0.68f; p.ampMaster = 0.66f;
+                p.cabEnabled = true;   p.cabLowCutHz = 68.0f; p.cabHighCutHz = 7200.0f; p.cabMicBlend = 0.48f;
+                p.eqEnabled = true;    p.eqBands = {2.0f, 1.5f, -0.5f, 1.8f, 1.2f, 0.0f, -1.0f, -1.5f, -2.5f};
+                p.chorusEnabled = false; p.delayEnabled = false;
+                p.reverbEnabled = true; p.reverbDecay = 0.42f; p.reverbMix = 0.16f;
+                return p;
+            }()
+        },
+        {
+            "Born For One Thing Drop C",
+            [] {
+                leviathan::dsp::ChainParameters p;
+                p.gateEnabled = true;  p.gateThreshDb = -41.0f;
+                p.pitchEnabled = false;
+                p.odEnabled = true;    p.odDrive = 0.06f; p.odTone = 0.78f; p.odLevel = 0.84f;
+                p.ampChannel = 2;      p.ampGain = 0.74f; p.ampBass = 0.44f; p.ampMid = 0.46f;
+                p.ampTreble = 0.70f;   p.ampPresence = 0.72f; p.ampDepth = 0.58f; p.ampMaster = 0.65f;
+                p.cabEnabled = true;   p.cabLowCutHz = 92.0f; p.cabHighCutHz = 8400.0f; p.cabMicBlend = 0.18f;
+                p.eqEnabled = true;    p.eqBands = {0.5f, -0.5f, -2.8f, -1.0f, 1.2f, 2.6f, 1.8f, 0.0f, -2.0f};
+                p.chorusEnabled = false; p.delayEnabled = false; p.reverbEnabled = false;
+                return p;
+            }()
+        },
+        {
+            "Art of Dying Octaver",
+            [] {
+                leviathan::dsp::ChainParameters p;
+                p.gateEnabled = true;  p.gateThreshDb = -46.0f;
+                p.pitchEnabled = true; p.pitchSemitones = -12.0f; p.pitchMix = 0.36f;
+                p.odEnabled = true;    p.odDrive = 0.14f; p.odTone = 0.72f; p.odLevel = 0.78f;
+                p.ampChannel = 2;      p.ampGain = 0.72f; p.ampBass = 0.46f; p.ampMid = 0.52f;
+                p.ampTreble = 0.68f;   p.ampPresence = 0.66f; p.ampDepth = 0.50f; p.ampMaster = 0.64f;
+                p.cabEnabled = true;   p.cabLowCutHz = 88.0f; p.cabHighCutHz = 8000.0f; p.cabMicBlend = 0.24f;
+                p.eqEnabled = true;    p.eqBands = {1.5f, -0.5f, -2.2f, -0.5f, 1.0f, 2.0f, 1.2f, 0.0f, -1.8f};
+                p.chorusEnabled = false; p.delayEnabled = false; p.reverbEnabled = false;
+                return p;
+            }()
+        },
+        {
+            "Gift of Guilt Clean",
+            [] {
+                leviathan::dsp::ChainParameters p;
+                p.gateEnabled = true;  p.gateThreshDb = -70.0f;
+                p.pitchEnabled = false; p.odEnabled = false;
+                p.ampChannel = 0;      p.ampGain = 0.28f; p.ampBass = 0.52f; p.ampMid = 0.46f;
+                p.ampTreble = 0.72f;   p.ampPresence = 0.68f; p.ampDepth = 0.52f; p.ampMaster = 0.76f;
+                p.cabEnabled = true;   p.cabLowCutHz = 65.0f; p.cabHighCutHz = 11500.0f; p.cabMicBlend = 0.35f;
+                p.eqEnabled = true;    p.eqBands = {0.0f, 0.5f, -1.5f, -1.0f, 0.5f, 1.5f, 2.0f, 2.0f, 1.0f};
+                p.chorusEnabled = true; p.chorusMix = 0.60f; p.chorusRate = 1.25f;
+                p.delayEnabled = true;  p.delayTimeMs = 460.0f; p.delayFeedback = 0.48f; p.delayMix = 0.32f;
+                p.reverbEnabled = true; p.reverbDecay = 0.76f; p.reverbMix = 0.38f;
+                return p;
+            }()
+        },
+        {
+            "Fortitude Solo Liquid",
+            [] {
+                leviathan::dsp::ChainParameters p;
+                p.gateEnabled = true;  p.gateThreshDb = -56.0f;
+                p.pitchEnabled = false;
+                p.odEnabled = true;    p.odDrive = 0.34f; p.odTone = 0.62f; p.odLevel = 0.80f;
+                p.ampChannel = 2;      p.ampGain = 0.82f; p.ampBass = 0.50f; p.ampMid = 0.68f;
+                p.ampTreble = 0.62f;   p.ampPresence = 0.56f; p.ampDepth = 0.54f; p.ampMaster = 0.66f;
+                p.cabEnabled = true;   p.cabLowCutHz = 96.0f; p.cabHighCutHz = 7400.0f; p.cabMicBlend = 0.38f;
+                p.eqEnabled = true;    p.eqBands = {-1.0f, -0.5f, -0.5f, 1.5f, 2.4f, 1.8f, 0.5f, -0.5f, -2.0f};
+                p.chorusEnabled = false;
+                p.delayEnabled = true;  p.delayTimeMs = 430.0f; p.delayFeedback = 0.44f; p.delayMix = 0.30f;
+                p.reverbEnabled = true; p.reverbDecay = 0.68f; p.reverbMix = 0.28f;
                 return p;
             }()
         }
