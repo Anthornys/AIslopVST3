@@ -44,10 +44,11 @@ public:
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     static const std::vector<FactoryPreset>& getFactoryPresets();
-    void applyPreset(int index);
+    void applyPreset(int index, bool notifyHost = true);
 
 private:
     void syncDspParameters();
+    float getRawParam(const char* id, float fallback) const noexcept;
 
     juce::AudioProcessorValueTreeState apvts_;
     leviathan::dsp::GojiraSignalChain signalChain_;
