@@ -80,7 +80,7 @@ void LeviathanLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButto
 LeviathanXAudioProcessorEditor::LeviathanXAudioProcessorEditor(LeviathanXAudioProcessor& p)
     : AudioProcessorEditor(&p), processor_(p) {
     setLookAndFeel(&lnf_);
-    setSize(1020, 560);
+    
 
     // Preset selector
     const auto& presets = LeviathanXAudioProcessor::getFactoryPresets();
@@ -163,6 +163,7 @@ LeviathanXAudioProcessorEditor::LeviathanXAudioProcessorEditor(LeviathanXAudioPr
     setupKnob(reverbMix_, "reverb_mix", "MIX");
 
     selectTab(Tab::Amp);
+        setSize(1020, 560);
     startTimerHz(30);
 }
 
