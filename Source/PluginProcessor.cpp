@@ -3,15 +3,23 @@
 
 namespace {
 
-inline void setBoolParam(juce::AudioProcessorValueTreeState& apvts, const char* id, bool val) {
+inline void setBoolParam(juce::AudioProcessorValueTreeState& apvts, const char* id, bool val, bool notifyHost) {
     if (auto* p = apvts.getParameter(id)) {
-        p->setValueNotifyingHost(val ? 1.0f : 0.0f);
+        const float norm = val ? 1.0f : 0.0f;
+        if (notifyHost)
+            p->setValueNotifyingHost(norm);
+        else
+            p->setValue(norm);
     }
 }
 
-inline void setFloatParam(juce::AudioProcessorValueTreeState& apvts, const char* id, float val) {
+inline void setFloatParam(juce::AudioProcessorValueTreeState& apvts, const char* id, float val, bool notifyHost) {
     if (auto* p = apvts.getParameter(id)) {
-        p->setValueNotifyingHost(p->convertTo0to1(val));
+        const float norm = juce::jlimit(0.0f, 1.0f, p->convertTo0to1(val));
+        if (notifyHost)
+            p->setValueNotifyingHost(norm);
+        else
+            p->setValue(norm);
     }
 }
 
@@ -22,7 +30,15 @@ LeviathanXAudioProcessor::LeviathanXAudioProcessor()
                      .withInput("Input", juce::AudioChannelSet::stereo(), true)
                      .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts_(*this, nullptr, "PARAMETERS", createParameterLayout()) {
-    applyPreset(0);
+    // Do NOT call setValueNotifyingHost in constructor — FL Studio Fruity Wrapper crashes
+    // if the plugin notifies the host before instantiation finishes.
+    currentPreset_ = 0;
+}
+
+float LeviathanXAudioProcessor::getRawParam(const char* id, float fallback) const noexcept {
+    if (auto* raw = apvts_.getRawParameterValue(id))
+        return raw->load(std::memory_order_relaxed);
+    return fallback;
 }
 
 const std::vector<FactoryPreset>& LeviathanXAudioProcessor::getFactoryPresets() {
@@ -115,158 +131,166 @@ juce::AudioProcessorValueTreeState::ParameterLayout LeviathanXAudioProcessor::cr
 
     auto pctRange = juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f);
 
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("in_gain", "Input Gain", -24.0f, 24.0f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("out_gain", "Output Gain", -24.0f, 24.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"in_gain", 1}, "Input Gain", -24.0f, 24.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"out_gain", 1}, "Output Gain", -24.0f, 24.0f, 0.0f));
 
-    params.push_back(std::make_unique<juce::AudioParameterBool>("gate_on", "Gate On", true));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("gate_thresh", "Gate Threshold", -90.0f, -10.0f, -48.0f));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"gate_on", 1}, "Gate On", true));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"gate_thresh", 1}, "Gate Threshold", -90.0f, -10.0f, -48.0f));
 
-    params.push_back(std::make_unique<juce::AudioParameterBool>("pitch_on", "Pitch On", false));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("pitch_semi", "Pitch Semitones", -24.0f, 24.0f, 12.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("pitch_mix", "Pitch Mix", pctRange, 0.35f));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"pitch_on", 1}, "Pitch On", false));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"pitch_semi", 1}, "Pitch Semitones", -24.0f, 24.0f, 12.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"pitch_mix", 1}, "Pitch Mix", pctRange, 0.35f));
 
-    params.push_back(std::make_unique<juce::AudioParameterBool>("od_on", "OD On", true));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("od_drive", "OD Drive", pctRange, 0.12f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("od_tone", "OD Tone", pctRange, 0.70f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("od_level", "OD Level", pctRange, 0.74f));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"od_on", 1}, "OD On", true));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"od_drive", 1}, "OD Drive", pctRange, 0.12f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"od_tone", 1}, "OD Tone", pctRange, 0.70f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"od_level", 1}, "OD Level", pctRange, 0.74f));
 
     params.push_back(std::make_unique<juce::AudioParameterChoice>(
-        "amp_ch", "Amp Channel", juce::StringArray{"Clean", "Crunch", "Lead"}, 2));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("amp_gain", "Gain", pctRange, 0.68f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("amp_bass", "Bass", pctRange, 0.50f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("amp_mid", "Mid", pctRange, 0.48f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("amp_treble", "Treble", pctRange, 0.64f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("amp_presence", "Presence", pctRange, 0.62f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("amp_depth", "Depth", pctRange, 0.56f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("amp_master", "Master", pctRange, 0.66f));
+        juce::ParameterID{"amp_ch", 1}, "Amp Channel", juce::StringArray{"Clean", "Crunch", "Lead"}, 2));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"amp_gain", 1}, "Gain", pctRange, 0.68f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"amp_bass", 1}, "Bass", pctRange, 0.50f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"amp_mid", 1}, "Mid", pctRange, 0.48f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"amp_treble", 1}, "Treble", pctRange, 0.64f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"amp_presence", 1}, "Presence", pctRange, 0.62f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"amp_depth", 1}, "Depth", pctRange, 0.56f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"amp_master", 1}, "Master", pctRange, 0.66f));
 
-    params.push_back(std::make_unique<juce::AudioParameterBool>("cab_on", "Cab On", true));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("cab_lowcut", "Low Cut Hz", 40.0f, 200.0f, 82.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("cab_highcut", "High Cut Hz", 3500.0f, 14000.0f, 8200.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("cab_mic", "Mic Blend", pctRange, 0.22f));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"cab_on", 1}, "Cab On", true));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"cab_lowcut", 1}, "Low Cut Hz", 40.0f, 200.0f, 82.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"cab_highcut", 1}, "High Cut Hz", 3500.0f, 14000.0f, 8200.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"cab_mic", 1}, "Mic Blend", pctRange, 0.22f));
 
-    params.push_back(std::make_unique<juce::AudioParameterBool>("eq_on", "EQ On", true));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"eq_on", 1}, "EQ On", true));
     const char* eqLabels[] = {"63 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz"};
+    const float eqDefaults[] = {0.5f, 0.0f, -2.0f, -0.5f, 1.0f, 1.8f, 1.0f, 0.0f, -1.5f};
     for (int i = 0; i < 9; ++i) {
         params.push_back(std::make_unique<juce::AudioParameterFloat>(
-            "eq_" + juce::String(i), eqLabels[i], -12.0f, 12.0f, 0.0f));
+            juce::ParameterID{"eq_" + juce::String(i), 1}, eqLabels[i], -12.0f, 12.0f, eqDefaults[i]));
     }
 
-    params.push_back(std::make_unique<juce::AudioParameterBool>("chorus_on", "Chorus On", false));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("chorus_mix", "Chorus Mix", pctRange, 0.35f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("chorus_rate", "Chorus Rate", 0.1f, 5.0f, 1.0f));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"chorus_on", 1}, "Chorus On", false));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"chorus_mix", 1}, "Chorus Mix", pctRange, 0.35f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"chorus_rate", 1}, "Chorus Rate", 0.1f, 5.0f, 1.0f));
 
-    params.push_back(std::make_unique<juce::AudioParameterBool>("delay_on", "Delay On", false));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("delay_time", "Delay Time ms", 40.0f, 1100.0f, 400.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("delay_fb", "Delay Feedback", 0.0f, 0.88f, 0.36f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("delay_mix", "Delay Mix", pctRange, 0.24f));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"delay_on", 1}, "Delay On", false));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"delay_time", 1}, "Delay Time ms", 40.0f, 1100.0f, 400.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"delay_fb", 1}, "Delay Feedback", 0.0f, 0.88f, 0.36f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"delay_mix", 1}, "Delay Mix", pctRange, 0.24f));
 
-    params.push_back(std::make_unique<juce::AudioParameterBool>("reverb_on", "Reverb On", false));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("reverb_decay", "Reverb Decay", 0.1f, 0.92f, 0.55f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("reverb_mix", "Reverb Mix", pctRange, 0.22f));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"reverb_on", 1}, "Reverb On", false));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"reverb_decay", 1}, "Reverb Decay", 0.1f, 0.92f, 0.55f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"reverb_mix", 1}, "Reverb Mix", pctRange, 0.22f));
 
     return {params.begin(), params.end()};
 }
 
-void LeviathanXAudioProcessor::applyPreset(int index) {
+void LeviathanXAudioProcessor::applyPreset(int index, bool notifyHost) {
     const auto& presets = getFactoryPresets();
     if (index < 0 || index >= static_cast<int>(presets.size())) return;
     currentPreset_ = index;
     const auto& p = presets[static_cast<size_t>(index)].params;
 
-    setBoolParam(apvts_, "gate_on", p.gateEnabled);
-    setFloatParam(apvts_, "gate_thresh", p.gateThreshDb);
-    setBoolParam(apvts_, "pitch_on", p.pitchEnabled);
-    setFloatParam(apvts_, "pitch_semi", p.pitchSemitones);
-    setFloatParam(apvts_, "pitch_mix", p.pitchMix);
-    setBoolParam(apvts_, "od_on", p.odEnabled);
-    setFloatParam(apvts_, "od_drive", p.odDrive);
-    setFloatParam(apvts_, "od_tone", p.odTone);
-    setFloatParam(apvts_, "od_level", p.odLevel);
+    setBoolParam(apvts_, "gate_on", p.gateEnabled, notifyHost);
+    setFloatParam(apvts_, "gate_thresh", p.gateThreshDb, notifyHost);
+    setBoolParam(apvts_, "pitch_on", p.pitchEnabled, notifyHost);
+    setFloatParam(apvts_, "pitch_semi", p.pitchSemitones, notifyHost);
+    setFloatParam(apvts_, "pitch_mix", p.pitchMix, notifyHost);
+    setBoolParam(apvts_, "od_on", p.odEnabled, notifyHost);
+    setFloatParam(apvts_, "od_drive", p.odDrive, notifyHost);
+    setFloatParam(apvts_, "od_tone", p.odTone, notifyHost);
+    setFloatParam(apvts_, "od_level", p.odLevel, notifyHost);
 
     if (auto* ch = apvts_.getParameter("amp_ch")) {
-        ch->setValueNotifyingHost(ch->convertTo0to1(static_cast<float>(p.ampChannel)));
+        const float norm = juce::jlimit(0.0f, 1.0f, ch->convertTo0to1(static_cast<float>(p.ampChannel)));
+        if (notifyHost)
+            ch->setValueNotifyingHost(norm);
+        else
+            ch->setValue(norm);
     }
-    setFloatParam(apvts_, "amp_gain", p.ampGain);
-    setFloatParam(apvts_, "amp_bass", p.ampBass);
-    setFloatParam(apvts_, "amp_mid", p.ampMid);
-    setFloatParam(apvts_, "amp_treble", p.ampTreble);
-    setFloatParam(apvts_, "amp_presence", p.ampPresence);
-    setFloatParam(apvts_, "amp_depth", p.ampDepth);
-    setFloatParam(apvts_, "amp_master", p.ampMaster);
+    setFloatParam(apvts_, "amp_gain", p.ampGain, notifyHost);
+    setFloatParam(apvts_, "amp_bass", p.ampBass, notifyHost);
+    setFloatParam(apvts_, "amp_mid", p.ampMid, notifyHost);
+    setFloatParam(apvts_, "amp_treble", p.ampTreble, notifyHost);
+    setFloatParam(apvts_, "amp_presence", p.ampPresence, notifyHost);
+    setFloatParam(apvts_, "amp_depth", p.ampDepth, notifyHost);
+    setFloatParam(apvts_, "amp_master", p.ampMaster, notifyHost);
 
-    setBoolParam(apvts_, "cab_on", p.cabEnabled);
-    setFloatParam(apvts_, "cab_lowcut", p.cabLowCutHz);
-    setFloatParam(apvts_, "cab_highcut", p.cabHighCutHz);
-    setFloatParam(apvts_, "cab_mic", p.cabMicBlend);
+    setBoolParam(apvts_, "cab_on", p.cabEnabled, notifyHost);
+    setFloatParam(apvts_, "cab_lowcut", p.cabLowCutHz, notifyHost);
+    setFloatParam(apvts_, "cab_highcut", p.cabHighCutHz, notifyHost);
+    setFloatParam(apvts_, "cab_mic", p.cabMicBlend, notifyHost);
 
-    setBoolParam(apvts_, "eq_on", p.eqEnabled);
+    setBoolParam(apvts_, "eq_on", p.eqEnabled, notifyHost);
     for (size_t i = 0; i < 9; ++i) {
-        setFloatParam(apvts_, ("eq_" + std::to_string(i)).c_str(), p.eqBands[i]);
+        setFloatParam(apvts_, ("eq_" + std::to_string(i)).c_str(), p.eqBands[i], notifyHost);
     }
 
-    setBoolParam(apvts_, "chorus_on", p.chorusEnabled);
-    setFloatParam(apvts_, "chorus_mix", p.chorusMix);
-    setFloatParam(apvts_, "chorus_rate", p.chorusRate);
+    setBoolParam(apvts_, "chorus_on", p.chorusEnabled, notifyHost);
+    setFloatParam(apvts_, "chorus_mix", p.chorusMix, notifyHost);
+    setFloatParam(apvts_, "chorus_rate", p.chorusRate, notifyHost);
 
-    setBoolParam(apvts_, "delay_on", p.delayEnabled);
-    setFloatParam(apvts_, "delay_time", p.delayTimeMs);
-    setFloatParam(apvts_, "delay_fb", p.delayFeedback);
-    setFloatParam(apvts_, "delay_mix", p.delayMix);
+    setBoolParam(apvts_, "delay_on", p.delayEnabled, notifyHost);
+    setFloatParam(apvts_, "delay_time", p.delayTimeMs, notifyHost);
+    setFloatParam(apvts_, "delay_fb", p.delayFeedback, notifyHost);
+    setFloatParam(apvts_, "delay_mix", p.delayMix, notifyHost);
 
-    setBoolParam(apvts_, "reverb_on", p.reverbEnabled);
-    setFloatParam(apvts_, "reverb_decay", p.reverbDecay);
-    setFloatParam(apvts_, "reverb_mix", p.reverbMix);
+    setBoolParam(apvts_, "reverb_on", p.reverbEnabled, notifyHost);
+    setFloatParam(apvts_, "reverb_decay", p.reverbDecay, notifyHost);
+    setFloatParam(apvts_, "reverb_mix", p.reverbMix, notifyHost);
 }
 
 void LeviathanXAudioProcessor::syncDspParameters() {
     leviathan::dsp::ChainParameters p;
-    p.inputGainDb = apvts_.getRawParameterValue("in_gain")->load();
-    p.outputGainDb = apvts_.getRawParameterValue("out_gain")->load();
+    p.inputGainDb = getRawParam("in_gain", 0.0f);
+    p.outputGainDb = getRawParam("out_gain", 0.0f);
 
-    p.gateEnabled = apvts_.getRawParameterValue("gate_on")->load() > 0.5f;
-    p.gateThreshDb = apvts_.getRawParameterValue("gate_thresh")->load();
+    p.gateEnabled = getRawParam("gate_on", 1.0f) > 0.5f;
+    p.gateThreshDb = getRawParam("gate_thresh", -48.0f);
 
-    p.pitchEnabled = apvts_.getRawParameterValue("pitch_on")->load() > 0.5f;
-    p.pitchSemitones = apvts_.getRawParameterValue("pitch_semi")->load();
-    p.pitchMix = apvts_.getRawParameterValue("pitch_mix")->load();
+    p.pitchEnabled = getRawParam("pitch_on", 0.0f) > 0.5f;
+    p.pitchSemitones = getRawParam("pitch_semi", 12.0f);
+    p.pitchMix = getRawParam("pitch_mix", 0.35f);
 
-    p.odEnabled = apvts_.getRawParameterValue("od_on")->load() > 0.5f;
-    p.odDrive = apvts_.getRawParameterValue("od_drive")->load();
-    p.odTone = apvts_.getRawParameterValue("od_tone")->load();
-    p.odLevel = apvts_.getRawParameterValue("od_level")->load();
+    p.odEnabled = getRawParam("od_on", 1.0f) > 0.5f;
+    p.odDrive = getRawParam("od_drive", 0.12f);
+    p.odTone = getRawParam("od_tone", 0.70f);
+    p.odLevel = getRawParam("od_level", 0.74f);
 
-    p.ampChannel = static_cast<int>(apvts_.getRawParameterValue("amp_ch")->load() + 0.5f);
-    p.ampGain = apvts_.getRawParameterValue("amp_gain")->load();
-    p.ampBass = apvts_.getRawParameterValue("amp_bass")->load();
-    p.ampMid = apvts_.getRawParameterValue("amp_mid")->load();
-    p.ampTreble = apvts_.getRawParameterValue("amp_treble")->load();
-    p.ampPresence = apvts_.getRawParameterValue("amp_presence")->load();
-    p.ampDepth = apvts_.getRawParameterValue("amp_depth")->load();
-    p.ampMaster = apvts_.getRawParameterValue("amp_master")->load();
+    p.ampChannel = static_cast<int>(getRawParam("amp_ch", 2.0f) + 0.5f);
+    p.ampGain = getRawParam("amp_gain", 0.68f);
+    p.ampBass = getRawParam("amp_bass", 0.50f);
+    p.ampMid = getRawParam("amp_mid", 0.48f);
+    p.ampTreble = getRawParam("amp_treble", 0.64f);
+    p.ampPresence = getRawParam("amp_presence", 0.62f);
+    p.ampDepth = getRawParam("amp_depth", 0.56f);
+    p.ampMaster = getRawParam("amp_master", 0.66f);
 
-    p.cabEnabled = apvts_.getRawParameterValue("cab_on")->load() > 0.5f;
-    p.cabLowCutHz = apvts_.getRawParameterValue("cab_lowcut")->load();
-    p.cabHighCutHz = apvts_.getRawParameterValue("cab_highcut")->load();
-    p.cabMicBlend = apvts_.getRawParameterValue("cab_mic")->load();
+    p.cabEnabled = getRawParam("cab_on", 1.0f) > 0.5f;
+    p.cabLowCutHz = getRawParam("cab_lowcut", 82.0f);
+    p.cabHighCutHz = getRawParam("cab_highcut", 8200.0f);
+    p.cabMicBlend = getRawParam("cab_mic", 0.22f);
 
-    p.eqEnabled = apvts_.getRawParameterValue("eq_on")->load() > 0.5f;
+    p.eqEnabled = getRawParam("eq_on", 1.0f) > 0.5f;
+    static const char* kEqIds[9] = {
+        "eq_0", "eq_1", "eq_2", "eq_3", "eq_4", "eq_5", "eq_6", "eq_7", "eq_8"
+    };
     for (size_t i = 0; i < 9; ++i) {
-        p.eqBands[i] = apvts_.getRawParameterValue("eq_" + juce::String(static_cast<int>(i)))->load();
+        p.eqBands[i] = getRawParam(kEqIds[i], 0.0f);
     }
 
-    p.chorusEnabled = apvts_.getRawParameterValue("chorus_on")->load() > 0.5f;
-    p.chorusMix = apvts_.getRawParameterValue("chorus_mix")->load();
-    p.chorusRate = apvts_.getRawParameterValue("chorus_rate")->load();
+    p.chorusEnabled = getRawParam("chorus_on", 0.0f) > 0.5f;
+    p.chorusMix = getRawParam("chorus_mix", 0.35f);
+    p.chorusRate = getRawParam("chorus_rate", 1.0f);
 
-    p.delayEnabled = apvts_.getRawParameterValue("delay_on")->load() > 0.5f;
-    p.delayTimeMs = apvts_.getRawParameterValue("delay_time")->load();
-    p.delayFeedback = apvts_.getRawParameterValue("delay_fb")->load();
-    p.delayMix = apvts_.getRawParameterValue("delay_mix")->load();
+    p.delayEnabled = getRawParam("delay_on", 0.0f) > 0.5f;
+    p.delayTimeMs = getRawParam("delay_time", 400.0f);
+    p.delayFeedback = getRawParam("delay_fb", 0.36f);
+    p.delayMix = getRawParam("delay_mix", 0.24f);
 
-    p.reverbEnabled = apvts_.getRawParameterValue("reverb_on")->load() > 0.5f;
-    p.reverbDecay = apvts_.getRawParameterValue("reverb_decay")->load();
-    p.reverbMix = apvts_.getRawParameterValue("reverb_mix")->load();
+    p.reverbEnabled = getRawParam("reverb_on", 0.0f) > 0.5f;
+    p.reverbDecay = getRawParam("reverb_decay", 0.55f);
+    p.reverbMix = getRawParam("reverb_mix", 0.22f);
 
     signalChain_.applyParameters(p);
 }
@@ -289,11 +313,13 @@ bool LeviathanXAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts
 
 void LeviathanXAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
     juce::ScopedNoDenormals noDenormals;
-    syncDspParameters();
 
     const int numSamples = buffer.getNumSamples();
     const int totalInChannels = getTotalNumInputChannels();
     const int totalOutChannels = getTotalNumOutputChannels();
+    if (numSamples <= 0 || totalOutChannels <= 0) return;
+
+    syncDspParameters();
 
     for (int ch = totalInChannels; ch < totalOutChannels; ++ch) {
         buffer.clear(ch, 0, numSamples);
@@ -334,7 +360,8 @@ int LeviathanXAudioProcessor::getCurrentProgram() {
 }
 
 void LeviathanXAudioProcessor::setCurrentProgram(int index) {
-    applyPreset(index);
+    // Avoid re-entrant host notifications while DAW switches programs or loads project state
+    applyPreset(index, false);
 }
 
 const juce::String LeviathanXAudioProcessor::getProgramName(int index) {
@@ -346,11 +373,13 @@ const juce::String LeviathanXAudioProcessor::getProgramName(int index) {
 
 void LeviathanXAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {
     auto state = apvts_.copyState();
-    std::unique_ptr<juce::XmlElement> xml(state.createXml());
-    copyXmlToBinary(*xml, destData);
+    if (std::unique_ptr<juce::XmlElement> xml(state.createXml())) {
+        copyXmlToBinary(*xml, destData);
+    }
 }
 
 void LeviathanXAudioProcessor::setStateInformation(const void* data, int sizeInBytes) {
+    if (data == nullptr || sizeInBytes <= 0) return;
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
     if (xml && xml->hasTagName(apvts_.state.getType())) {
         apvts_.replaceState(juce::ValueTree::fromXml(*xml));
