@@ -1,0 +1,28 @@
+name: Build Leviathan X VST3
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build VST3 and Standalone
+        run: cmake --build build --config Release --parallel
+
+      - name: Upload Windows VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: LeviathanX-Windows-VST3
+          path: |
+            build/LeviathanX_artefacts/Release/VST3/Leviathan X.vst3
+            build/LeviathanX_artefacts/Release/Standalone/Leviathan X.exe
+          if-no-files-found: error
