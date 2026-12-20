@@ -373,7 +373,8 @@ const juce::String LeviathanXAudioProcessor::getProgramName(int index) {
 
 void LeviathanXAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {
     auto state = apvts_.copyState();
-    if (std::unique_ptr<juce::XmlElement> xml(state.createXml())) {
+    std::unique_ptr<juce::XmlElement> xml(state.createXml());
+    if (xml != nullptr) {
         copyXmlToBinary(*xml, destData);
     }
 }
