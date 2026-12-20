@@ -27,7 +27,7 @@ public:
     void resized() override;
 
 private:
-    enum class Tab { Pedals, Amp, Cab, Eq, Fx };
+    enum class Tab { Pedals, Amp, Cab, Eq, Fx, Tuner };
 
     struct KnobItem {
         std::unique_ptr<juce::Slider> slider;
@@ -45,6 +45,13 @@ private:
     void setupKnob(KnobItem& item, const juce::String& paramId, const juce::String& text,
                    const juce::String& suffix = "", bool verticalBar = false);
     void setupToggle(ToggleItem& item, const juce::String& paramId, const juce::String& text);
+    void drawAmpFaceplate(juce::Graphics& g, juce::Rectangle<float> area);
+    void drawPedalBoards(juce::Graphics& g, juce::Rectangle<float> area);
+    void drawCabVisual(juce::Graphics& g, juce::Rectangle<float> area);
+    void drawEqRack(juce::Graphics& g, juce::Rectangle<float> area);
+    void drawFxRacks(juce::Graphics& g, juce::Rectangle<float> area);
+    void drawTunerDisplay(juce::Graphics& g, juce::Rectangle<float> area);
+    void openIRChooser();
 
     LeviathanXAudioProcessor& processor_;
     LeviathanLookAndFeel lnf_;
@@ -52,7 +59,7 @@ private:
 
     // Header
     juce::ComboBox presetBox_;
-    juce::TextButton tabButtons_[5];
+    juce::TextButton tabButtons_[6];
     juce::ComboBox ampChannelBox_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> ampChAttach_;
 
@@ -65,9 +72,13 @@ private:
     // Amp
     KnobItem ampGain_, ampBass_, ampMid_, ampTreble_, ampPresence_, ampDepth_, ampMaster_;
 
-    // Cab
-    ToggleItem cabOn_;
+    // Cab & real .wav IR loader
+    ToggleItem cabOn_, irOn_;
     KnobItem cabLowCut_, cabHighCut_, cabMic_;
+    juce::TextButton loadIrBtn_{"LOAD IR (.wav)"};
+    juce::TextButton clearIrBtn_{"CLEAR"};
+    juce::Label irNameLabel_;
+    std::unique_ptr<juce::FileChooser> fileChooser_;
 
     // EQ
     ToggleItem eqOn_;
@@ -76,6 +87,10 @@ private:
     // FX
     ToggleItem chorusOn_, delayOn_, reverbOn_;
     KnobItem chorusMix_, chorusRate_, delayTime_, delayFb_, delayMix_, reverbDecay_, reverbMix_;
+
+    // Tuner
+    ToggleItem tunerMute_;
+    float smoothedFreq_ = 0.0f;
 
     float meterIn_ = 0.0f;
     float meterOut_ = 0.0f;

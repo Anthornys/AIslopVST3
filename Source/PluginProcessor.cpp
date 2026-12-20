@@ -30,8 +30,6 @@ LeviathanXAudioProcessor::LeviathanXAudioProcessor()
                      .withInput("Input", juce::AudioChannelSet::stereo(), true)
                      .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts_(*this, nullptr, "PARAMETERS", createParameterLayout()) {
-    // Do NOT call setValueNotifyingHost in constructor — FL Studio Fruity Wrapper crashes
-    // if the plugin notifies the host before instantiation finishes.
     currentPreset_ = 0;
 }
 
@@ -39,6 +37,39 @@ float LeviathanXAudioProcessor::getRawParam(const char* id, float fallback) cons
     if (auto* raw = apvts_.getRawParameterValue(id))
         return raw->load(std::memory_order_relaxed);
     return fallback;
+}
+
+bool LeviathanXAudioProcessor::loadIRFile(const juce::File& file) {
+    if (!file.existsAsFile()) return false;
+    irLoader_.loadImpulseResponse(
+        file,
+        juce::dsp::Convolution::Stereo::no,
+        juce::dsp::Convolution::Trim::yes,
+        0,
+        juce::dsp::Convolution::Normalise::yes
+    );
+    {
+        const juce::ScopedLock sl(irLock_);
+        irPath_ = file.getFullPathName();
+    }
+    irLoaded_.store(true, std::memory_order_relaxed);
+    setBoolParam(apvts_, "ir_on", true, true);
+    return true;
+}
+
+void LeviathanXAudioProcessor::clearIR() {
+    {
+        const juce::ScopedLock sl(irLock_);
+        irPath_.clear();
+    }
+    irLoaded_.store(false, std::memory_order_relaxed);
+    setBoolParam(apvts_, "ir_on", false, true);
+}
+
+juce::String LeviathanXAudioProcessor::getIRName() const {
+    const juce::ScopedLock sl(irLock_);
+    if (irPath_.isEmpty()) return "No IR loaded (Built-in 4x12 V30 active)";
+    return juce::File(irPath_).getFileName();
 }
 
 const std::vector<FactoryPreset>& LeviathanXAudioProcessor::getFactoryPresets() {
@@ -133,6 +164,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout LeviathanXAudioProcessor::cr
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"in_gain", 1}, "Input Gain", -24.0f, 24.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"out_gain", 1}, "Output Gain", -24.0f, 24.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"tuner_mute", 1}, "Tuner Mute", false));
 
     params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"gate_on", 1}, "Gate On", true));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"gate_thresh", 1}, "Gate Threshold", -90.0f, -10.0f, -48.0f));
@@ -157,6 +189,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout LeviathanXAudioProcessor::cr
     params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"amp_master", 1}, "Master", pctRange, 0.66f));
 
     params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"cab_on", 1}, "Cab On", true));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"ir_on", 1}, "Use Custom IR", false));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"cab_lowcut", 1}, "Low Cut Hz", 40.0f, 200.0f, 82.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"cab_highcut", 1}, "High Cut Hz", 3500.0f, 14000.0f, 8200.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"cab_mic", 1}, "Mic Blend", pctRange, 0.22f));
@@ -203,10 +236,8 @@ void LeviathanXAudioProcessor::applyPreset(int index, bool notifyHost) {
 
     if (auto* ch = apvts_.getParameter("amp_ch")) {
         const float norm = juce::jlimit(0.0f, 1.0f, ch->convertTo0to1(static_cast<float>(p.ampChannel)));
-        if (notifyHost)
-            ch->setValueNotifyingHost(norm);
-        else
-            ch->setValue(norm);
+        if (notifyHost) ch->setValueNotifyingHost(norm);
+        else ch->setValue(norm);
     }
     setFloatParam(apvts_, "amp_gain", p.ampGain, notifyHost);
     setFloatParam(apvts_, "amp_bass", p.ampBass, notifyHost);
@@ -266,7 +297,9 @@ void LeviathanXAudioProcessor::syncDspParameters() {
     p.ampDepth = getRawParam("amp_depth", 0.56f);
     p.ampMaster = getRawParam("amp_master", 0.66f);
 
-    p.cabEnabled = getRawParam("cab_on", 1.0f) > 0.5f;
+    const bool useIR = (getRawParam("ir_on", 0.0f) > 0.5f) && irLoaded_.load(std::memory_order_relaxed);
+    // Bypass internal cab voicing when a custom WAV IR is active
+    p.cabEnabled = (!useIR) && (getRawParam("cab_on", 1.0f) > 0.5f);
     p.cabLowCutHz = getRawParam("cab_lowcut", 82.0f);
     p.cabHighCutHz = getRawParam("cab_highcut", 8200.0f);
     p.cabMicBlend = getRawParam("cab_mic", 0.22f);
@@ -295,20 +328,28 @@ void LeviathanXAudioProcessor::syncDspParameters() {
     signalChain_.applyParameters(p);
 }
 
-void LeviathanXAudioProcessor::prepareToPlay(double sampleRate, int /*samplesPerBlock*/) {
+void LeviathanXAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     signalChain_.prepare(sampleRate);
+    tuner_.prepare(sampleRate);
+
+    juce::dsp::ProcessSpec spec;
+    spec.sampleRate = sampleRate;
+    spec.maximumBlockSize = static_cast<juce::uint32>(std::max(1, samplesPerBlock));
+    spec.numChannels = static_cast<juce::uint32>(std::max(1, getTotalNumOutputChannels()));
+    irLoader_.prepare(spec);
+
     syncDspParameters();
 }
 
 void LeviathanXAudioProcessor::releaseResources() {
     signalChain_.reset();
+    tuner_.reset();
+    irLoader_.reset();
 }
 
 bool LeviathanXAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
     const auto out = layouts.getMainOutputChannelSet();
-    if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo())
-        return false;
-    return true;
+    return (out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo());
 }
 
 void LeviathanXAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
@@ -325,6 +366,9 @@ void LeviathanXAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         buffer.clear(ch, 0, numSamples);
     }
 
+    const bool tunerMute = getRawParam("tuner_mute", 0.0f) > 0.5f;
+    const bool useIR = (getRawParam("ir_on", 0.0f) > 0.5f) && irLoaded_.load(std::memory_order_relaxed);
+
     float inPeak = 0.0f;
     float outPeak = 0.0f;
 
@@ -334,13 +378,37 @@ void LeviathanXAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     for (int i = 0; i < numSamples; ++i) {
         float l = leftData[i];
         float r = rightData ? rightData[i] : l;
+        const float diMono = 0.5f * (l + r);
+
+        // Feed raw DI signal to guitar tuner before gate/distortion
+        tuner_.pushSample(diMono);
         inPeak = std::max(inPeak, std::max(std::abs(l), std::abs(r)));
+
+        if (tunerMute) {
+            leftData[i] = 0.0f;
+            if (rightData) rightData[i] = 0.0f;
+            continue;
+        }
 
         signalChain_.processStereoSample(l, r);
 
-        outPeak = std::max(outPeak, std::max(std::abs(l), std::abs(r)));
         leftData[i] = l;
         if (rightData) rightData[i] = r;
+    }
+
+    // Apply real .wav IR convolution if loaded and enabled
+    if (!tunerMute && useIR) {
+        juce::dsp::AudioBlock<float> block(buffer);
+        juce::dsp::ProcessContextReplacing<float> context(block);
+        irLoader_.process(context);
+    }
+
+    if (!tunerMute) {
+        for (int i = 0; i < numSamples; ++i) {
+            const float l = leftData[i];
+            const float r = rightData ? rightData[i] : l;
+            outPeak = std::max(outPeak, std::max(std::abs(l), std::abs(r)));
+        }
     }
 
     inputLevel_.store(inPeak, std::memory_order_relaxed);
@@ -360,7 +428,6 @@ int LeviathanXAudioProcessor::getCurrentProgram() {
 }
 
 void LeviathanXAudioProcessor::setCurrentProgram(int index) {
-    // Avoid re-entrant host notifications while DAW switches programs or loads project state
     applyPreset(index, false);
 }
 
@@ -373,6 +440,10 @@ const juce::String LeviathanXAudioProcessor::getProgramName(int index) {
 
 void LeviathanXAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {
     auto state = apvts_.copyState();
+    {
+        const juce::ScopedLock sl(irLock_);
+        state.setProperty("irPath", irPath_, nullptr);
+    }
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     if (xml != nullptr) {
         copyXmlToBinary(*xml, destData);
@@ -382,8 +453,16 @@ void LeviathanXAudioProcessor::getStateInformation(juce::MemoryBlock& destData) 
 void LeviathanXAudioProcessor::setStateInformation(const void* data, int sizeInBytes) {
     if (data == nullptr || sizeInBytes <= 0) return;
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
-    if (xml && xml->hasTagName(apvts_.state.getType())) {
-        apvts_.replaceState(juce::ValueTree::fromXml(*xml));
+    if (xml != nullptr && xml->hasTagName(apvts_.state.getType())) {
+        auto tree = juce::ValueTree::fromXml(*xml);
+        const juce::String savedIR = tree.getProperty("irPath", "").toString();
+        apvts_.replaceState(tree);
+        if (savedIR.isNotEmpty()) {
+            juce::File f(savedIR);
+            if (f.existsAsFile()) {
+                loadIRFile(f);
+            }
+        }
     }
 }
 

@@ -1,9 +1,11 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
 #include <atomic>
 #include <vector>
 #include "DSP/GojiraSignalChain.h"
+#include "DSP/Tuner.h"
 
 struct FactoryPreset {
     const char* name;
@@ -33,7 +35,7 @@ public:
     int getCurrentProgram() override;
     void setCurrentProgram(int index) override;
     const juce::String getProgramName(int index) override;
-    void changeProgramName(int index, const juce::String& newName) override {}
+    void changeProgramName(int, const juce::String&) override {}
 
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
@@ -41,6 +43,13 @@ public:
     juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts_; }
     float getInputLevel() const noexcept { return inputLevel_.load(std::memory_order_relaxed); }
     float getOutputLevel() const noexcept { return outputLevel_.load(std::memory_order_relaxed); }
+    float getDetectedFreqHz() const noexcept { return tuner_.getFrequencyHz(); }
+
+    // Custom .wav IR loader API
+    bool loadIRFile(const juce::File& file);
+    void clearIR();
+    bool isIRLoaded() const noexcept { return irLoaded_.load(std::memory_order_relaxed); }
+    juce::String getIRName() const;
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     static const std::vector<FactoryPreset>& getFactoryPresets();
@@ -52,6 +61,12 @@ private:
 
     juce::AudioProcessorValueTreeState apvts_;
     leviathan::dsp::GojiraSignalChain signalChain_;
+    leviathan::dsp::GuitarTuner tuner_;
+    juce::dsp::Convolution irLoader_;
+    juce::CriticalSection irLock_;
+    juce::String irPath_;
+    std::atomic<bool> irLoaded_{false};
+
     int currentPreset_ = 0;
 
     std::atomic<float> inputLevel_{0.0f};
