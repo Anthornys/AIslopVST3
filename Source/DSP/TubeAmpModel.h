@@ -12,7 +12,8 @@ enum class AmpChannel {
     Lead = 2 // 5150-style tight high-gain Gojira rhythm/lead
 };
 
-// 3-channel high-gain tube amp model with 4x internal oversampling for alias-free saturation.
+// 3-channel high-gain tube amp model with 4x internal oversampling.
+// Tuned for punchy, articulate metal palm-mutes without harsh digital fizz.
 class TubeAmpModel {
 public:
     void prepare(double sampleRate) noexcept {
@@ -22,6 +23,7 @@ public:
         inputTightHpf_.setSampleRate(sampleRate_);
         stage1Hpf_.setSampleRate(osRate);
         stage2Hpf_.setSampleRate(osRate);
+        stage1Lpf_.setSampleRate(osRate);
         stage3Lpf_.setSampleRate(osRate);
         aaFilter1_.setSampleRate(osRate);
         aaFilter2_.setSampleRate(osRate);
@@ -32,13 +34,17 @@ public:
         presenceFilter_.setSampleRate(sampleRate_);
         depthFilter_.setSampleRate(sampleRate_);
 
-        inputTightHpf_.configure(FilterType::HighPass, 85.0, 0.707);
-        stage1Hpf_.configure(FilterType::HighPass, 140.0, 0.707);
-        stage2Hpf_.configure(FilterType::HighPass, 180.0, 0.707);
-        stage3Lpf_.configure(FilterType::LowPass, 6200.0, 0.65);
+        // Tighten sub-mud before distortion
+        inputTightHpf_.configure(FilterType::HighPass, 95.0, 0.707);
+        stage1Hpf_.configure(FilterType::HighPass, 145.0, 0.707);
+        stage2Hpf_.configure(FilterType::HighPass, 190.0, 0.707);
 
-        // Cascaded 4th-order style anti-aliasing low-pass before decimation
-        const double aaCutoff = std::min(19000.0, sampleRate_ * 0.42);
+        // Interstage high-cut removes ultrasonic grit & ice-pick fizz before next gain stage
+        stage1Lpf_.configure(FilterType::LowPass, 5600.0, 0.65);
+        stage3Lpf_.configure(FilterType::LowPass, 4800.0, 0.707);
+
+        // Steep 4th-order anti-aliasing filter before 4x decimation
+        const double aaCutoff = std::min(16000.0, sampleRate_ * 0.36);
         aaFilter1_.configure(FilterType::LowPass, aaCutoff, 0.54);
         aaFilter2_.configure(FilterType::LowPass, aaCutoff, 1.30);
 
@@ -50,6 +56,7 @@ public:
         inputTightHpf_.reset();
         stage1Hpf_.reset();
         stage2Hpf_.reset();
+        stage1Lpf_.reset();
         stage3Lpf_.reset();
         aaFilter1_.reset();
         aaFilter2_.reset();
@@ -79,7 +86,7 @@ public:
     inline float process(float x) noexcept {
         float s = inputTightHpf_.process(x);
 
-        // 4x linear-interpolated oversampling into cascaded tube stages
+        // 4x oversampling into cascaded warm triode stages
         float osOut = 0.0f;
         for (int i = 0; i < 4; ++i) {
             const float t = static_cast<float>(i + 1) * 0.25f;
@@ -104,9 +111,9 @@ public:
         voiced = depthFilter_.process(voiced);
         voiced = presenceFilter_.process(voiced);
 
-        // Power-amp transformer saturation + master volume
-        const float masterGain = 0.15f + master_ * 1.9f;
-        return std::tanh(voiced * masterGain * 0.85f) * 0.95f;
+        // Warm power-amp compression + headroom-safe master
+        const float masterGain = 0.12f + master_ * 1.25f;
+        return std::tanh(voiced * masterGain * 0.72f) * 0.92f;
     }
 
 private:
@@ -114,40 +121,41 @@ private:
         if (v >= 0.0f) {
             return std::tanh(v);
         }
-        return v / (1.0f + std::abs(v) * 0.85f);
+        return std::tanh(v * 0.90f) * 1.02f;
     }
 
     inline float tubeStage(float x, float bias, float drive) const noexcept {
-        // Subtracting asymShape(bias) guarantees exact 0.0 output at x == 0.0 (zero DC offset).
+        // Zero-centered at x == 0.0 (no DC offset or gate pop)
         return asymShape(x * drive + bias) - asymShape(bias);
     }
 
     inline float processTubeStages(float x) noexcept {
         switch (channel_) {
             case AmpChannel::Clean: {
-                const float d1 = 1.1f + gain_ * 3.0f;
-                float s = tubeStage(x, 0.04f, d1);
-                return s * 0.65f;
+                const float d1 = 0.9f + gain_ * 2.2f;
+                return tubeStage(x, 0.03f, d1) * 0.65f;
             }
             case AmpChannel::Crunch: {
-                const float d1 = 2.0f + gain_ * 7.5f;
-                float s = tubeStage(x, 0.12f, d1);
+                const float d1 = 1.6f + gain_ * 4.8f;
+                float s = tubeStage(x, 0.08f, d1);
                 s = stage1Hpf_.process(s);
-                s = tubeStage(s, -0.08f, 1.8f + gain_ * 2.5f);
+                s = stage1Lpf_.process(s);
+                s = tubeStage(s, -0.06f, 1.5f + gain_ * 1.8f);
                 s = stage3Lpf_.process(s);
-                return s * 0.72f;
+                return s * 0.68f;
             }
             case AmpChannel::Lead:
             default: {
-                // High-gain 5150-style cascade: tight input, 3 gain stages with interstage HPF
-                const float d1 = 3.2f + gain_ * 12.0f;
-                float s = tubeStage(x, 0.14f, d1);
+                // Balanced 5150-style cascade: tight articulation without square-wave fuzz
+                const float d1 = 2.0f + gain_ * 6.5f;
+                float s = tubeStage(x, 0.10f, d1);
                 s = stage1Hpf_.process(s);
-                s = tubeStage(s, -0.10f, 3.4f + gain_ * 4.0f);
+                s = stage1Lpf_.process(s);
+                s = tubeStage(s, -0.08f, 2.1f + gain_ * 2.2f);
                 s = stage2Hpf_.process(s);
-                s = tubeStage(s, 0.09f, 2.2f);
+                s = tubeStage(s, 0.06f, 1.45f);
                 s = stage3Lpf_.process(s);
-                return std::tanh(s * 1.4f) * 0.78f;
+                return std::tanh(s * 1.15f) * 0.72f;
             }
         }
     }
@@ -168,11 +176,11 @@ private:
         lastPresence_ = presence_;
         lastDepth_ = depth_;
 
-        bassFilter_.configure(FilterType::LowShelf, 130.0, 0.707, (bass_ - 0.5f) * 14.0);
-        midFilter_.configure(FilterType::Peaking, 680.0, 0.85, (mid_ - 0.5f) * 14.0);
-        trebleFilter_.configure(FilterType::HighShelf, 2600.0, 0.707, (treble_ - 0.5f) * 14.0);
-        depthFilter_.configure(FilterType::Peaking, 95.0, 1.1, (depth_ - 0.5f) * 12.0);
-        presenceFilter_.configure(FilterType::Peaking, 3800.0, 1.0, (presence_ - 0.5f) * 12.0);
+        bassFilter_.configure(FilterType::LowShelf, 130.0, 0.707, (bass_ - 0.5f) * 12.0);
+        midFilter_.configure(FilterType::Peaking, 680.0, 0.85, (mid_ - 0.5f) * 12.0);
+        trebleFilter_.configure(FilterType::HighShelf, 2200.0, 0.707, (treble_ - 0.5f) * 11.0);
+        depthFilter_.configure(FilterType::Peaking, 95.0, 1.1, (depth_ - 0.5f) * 10.0);
+        presenceFilter_.configure(FilterType::Peaking, 3200.0, 0.9, (presence_ - 0.5f) * 9.0);
     }
 
     double sampleRate_ = 48000.0;
@@ -188,6 +196,7 @@ private:
     BiquadFilter inputTightHpf_;
     BiquadFilter stage1Hpf_;
     BiquadFilter stage2Hpf_;
+    BiquadFilter stage1Lpf_;
     BiquadFilter stage3Lpf_;
     BiquadFilter aaFilter1_;
     BiquadFilter aaFilter2_;

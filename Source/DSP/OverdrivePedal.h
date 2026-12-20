@@ -7,6 +7,7 @@
 namespace leviathan::dsp {
 
 // Tight Tube-Screamer inspired overdrive/boost pedal to tighten low end before high-gain amp.
+// Gain-staged cleanly to avoid excessive fuzz/fizz when paired with the Lead channel.
 class OverdrivePedal {
 public:
     void prepare(double sampleRate) noexcept {
@@ -14,8 +15,8 @@ public:
         preHpf_.setSampleRate(sampleRate_);
         midPush_.setSampleRate(sampleRate_);
         toneLpf_.setSampleRate(sampleRate_);
-        preHpf_.configure(FilterType::HighPass, 260.0, 0.707);
-        midPush_.configure(FilterType::Peaking, 780.0, 0.9, 5.5);
+        preHpf_.configure(FilterType::HighPass, 280.0, 0.707);
+        midPush_.configure(FilterType::Peaking, 780.0, 0.9, 4.2);
         updateTone();
         reset();
     }
@@ -39,38 +40,33 @@ public:
     inline float process(float x) noexcept {
         if (!enabled_) return x;
 
-        // Pre-emphasis tightens mud below 260 Hz and boosts 780 Hz bark
         float s = preHpf_.process(x);
         s = midPush_.process(s);
 
-        // Asymmetric soft diode clipping
-        const float preGain = 1.0f + drive_ * 14.0f;
+        // Smooth diode soft clipping with lower baseline drive to preserve pick attack
+        const float preGain = 1.0f + drive_ * 7.5f;
         const float driven = s * preGain;
-        float clipped = 0.0f;
-        if (driven >= 0.0f) {
-            clipped = std::tanh(driven * 1.15f);
-        } else {
-            clipped = std::tanh(driven * 0.92f) * 0.98f;
-        }
+        const float clipped = (driven >= 0.0f)
+            ? std::tanh(driven * 1.08f)
+            : std::tanh(driven * 0.94f) * 0.99f;
 
-        // Tone shaping
         float out = toneLpf_.process(clipped);
 
-        // Level (0.5 = unity boost around +6 dB for hitting amp hard)
-        const float outGain = 0.25f + level_ * 2.5f;
+        // Balanced output boost (prevents slamming stage 1 into harsh square-wave fizz)
+        const float outGain = 0.30f + level_ * 1.45f;
         return out * outGain;
     }
 
 private:
     void updateTone() noexcept {
-        const double cutoff = 1200.0 + tone_ * 5200.0;
+        const double cutoff = 1100.0 + tone_ * 4200.0;
         toneLpf_.configure(FilterType::LowPass, cutoff, 0.707);
     }
 
     double sampleRate_ = 48000.0;
-    float drive_ = 0.15f;
+    float drive_ = 0.12f;
     float tone_ = 0.65f;
-    float level_ = 0.72f;
+    float level_ = 0.70f;
     bool enabled_ = true;
 
     BiquadFilter preHpf_;
